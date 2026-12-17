@@ -1,0 +1,52 @@
+# --- Godot -------------------------------------------------------------------
+.godot/
+*.tmp
+# GDAL side files
+*.aux.xml
+
+# --- Build output (CI builds these; see docs/BUILDING.md) --------------------
+bin/*.dll
+bin/*.so
+bin/*.dylib
+bin/*.framework/
+*.o
+*.obj
+build/
+export/
+dist/
+out/
+godot-cpp/
+/godot
+
+# --- Secrets and local settings: never commit --------------------------------
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.mobileprovision
+*.provisionprofile
+credentials*.json
+secrets*.json
+# AI assistant and editor settings that may hold local paths or tokens
+.claude/
+CLAUDE.local.md
+.cursor/
+.aider*
+.vscode/
+.idea/
+
+# --- Python ------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- Operating systems -------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~

@@ -1,0 +1,324 @@
+# Builds, tests and packages RadioProp.
+#
+#   push / pull request  -> native libraries, test suite, every package (as artifacts)
+#   tag v1.2.3           -> the same, then a draft GitHub Release with all packages
+#
+# Packages: Windows zip, .deb (Debian 13, Ubuntu 26.04, Linux Mint 22.3),
+# .rpm (Fedora 45) and a macOS .dmg (universal). Each Linux package is installed
+# and started on its own distribution before a release is made.
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: "4.8"
+  GODOT_RELEASE: "4.8-stable"
+  GODOT_CPP_REF: "10.0.1-stable"
+  GODOT_URL: https://github.com/godotengine/godot-builds/releases/download/4.8-stable
+
+jobs:
+  # --- Native library ---------------------------------------------------------
+  native-linux:
+    name: Native library (Linux, Windows)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install compilers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends scons g++-mingw-w64-x86-64-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+
+      - name: Cache godot-cpp
+        id: gcpp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: godot-cpp
+          key: godot-cpp-${{ env.GODOT_CPP_REF }}-linux-windows-v1
+
+      - name: Build godot-cpp
+        if: steps.gcpp.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$GODOT_CPP_REF" https://github.com/godotengine/godot-cpp godot-cpp
+          cd godot-cpp
+          scons -j"$(nproc)" platform=linux target=template_release arch=x86_64 api_version="$GODOT_VERSION"
+          scons -j"$(nproc)" platform=windows use_mingw=yes target=template_release arch=x86_64 api_version="$GODOT_VERSION"
+
+      - name: Build RadioProp libraries
+        env:
+          GCPP: godot-cpp
+        run: |
+          native/build.sh linux   out/release/libradioprop_native.so
+          native/build.sh windows out/release/radioprop_native.dll
+          native/build.sh test    out/test/libradioprop_native.so
+          ls -l out/*
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-linux-windows
+          path: out/
+          if-no-files-found: error
+
+  native-macos:
+    name: Native library (macOS universal)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install SCons
+        run: brew install scons
+
+      - name: Cache godot-cpp
+        id: gcpp
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: godot-cpp
+          key: godot-cpp-${{ env.GODOT_CPP_REF }}-macos-universal-v1
+
+      - name: Build godot-cpp
+        if: steps.gcpp.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$GODOT_CPP_REF" https://github.com/godotengine/godot-cpp godot-cpp
+          cd godot-cpp
+          scons -j"$(sysctl -n hw.ncpu)" platform=macos arch=universal target=template_release \
+            api_version="$GODOT_VERSION" macos_deployment_target=11.0
+
+      - name: Build RadioProp library
+        env:
+          GCPP: godot-cpp
+        run: |
+          native/build.sh macos out/release/libradioprop_native.macos.dylib
+          lipo -info out/release/libradioprop_native.macos.dylib
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-macos
+          path: out/
+          if-no-files-found: error
+
+  # --- Tests ------------------------------------------------------------------
+  test:
+    name: Test suite
+    needs: native-linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: native-linux-windows
+          path: out
+
+      - name: Get Godot
+        run: .github/scripts/get-godot.sh editor
+
+      - name: Run tests
+        run: |
+          cp out/test/libradioprop_native.so bin/
+          # The very first import can crash while closing; the import is done by then.
+          ./godot --headless --path . --import || true
+          ./godot --headless --path . --import
+          ./godot --headless --path . -s tests/run_tests.gd | tee tests.log
+          grep -q "ALL TESTS PASSED" tests.log
+
+  # --- Export and package -----------------------------------------------------
+  export:
+    name: Export and package
+    needs: [native-linux, native-macos, test]
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Work out the version
+        id: version
+        run: |
+          project=$(sed -n 's/^config\/version="\(.*\)"/\1/p' project.godot)
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            tag=${GITHUB_REF_NAME#v}
+            if [ "$tag" != "$project" ]; then
+              echo "::error::Tag v$tag does not match config/version=\"$project\" in project.godot"
+              exit 1
+            fi
+          fi
+          echo "version=$project" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: native-*
+          path: out
+          merge-multiple: true
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm imagemagick zip
+
+      - name: Cache Godot export templates
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/radioprop-godot
+          key: godot-${{ env.GODOT_RELEASE }}-templates-v1
+
+      - name: Get Godot and export templates
+        run: |
+          .github/scripts/get-godot.sh editor
+          .github/scripts/get-godot.sh templates
+
+      - name: Export
+        run: |
+          cp out/release/* bin/
+          ./godot --headless --path . --import || true
+          ./godot --headless --path . --import
+          mkdir -p export/windows export/linux export/macos
+          ./godot --headless --path . --export-release Windows export/windows/RadioProp.exe
+          ./godot --headless --path . --export-release Linux   export/linux/RadioProp.x86_64
+          ./godot --headless --path . --export-release macOS   export/macos/RadioProp.zip
+          ls -lR export
+
+      - name: Self-check the Linux export
+        run: |
+          export/linux/RadioProp.x86_64 --headless -- --selfcheck | tee selfcheck.log
+          grep -q "ITM largest difference" selfcheck.log
+          grep -q "^Link:" selfcheck.log
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          packaging/windows/make-zip.sh "$VERSION" export/windows dist
+          packaging/linux/build-packages.sh "$VERSION" export/linux dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: RadioProp-windows
+          path: dist/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: RadioProp-linux-deb
+          path: dist/*.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: RadioProp-linux-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: macos-export
+          path: export/macos/RadioProp.zip
+          if-no-files-found: error
+
+  macos-dmg:
+    name: macOS disk image
+    needs: export
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: macos-export
+          path: export
+
+      - name: Sign and self-check the app
+        run: |
+          ditto -x -k export/RadioProp.zip app
+          packaging/macos/sign-app.sh app/RadioProp.app
+          app/RadioProp.app/Contents/MacOS/RadioProp --headless -- --selfcheck | tee selfcheck.log
+          grep -q "ITM largest difference" selfcheck.log
+          grep -q "^Link:" selfcheck.log
+
+      - name: Make the .dmg
+        run: packaging/macos/make-dmg.sh "${{ needs.export.outputs.version }}" app/RadioProp.app dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: RadioProp-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  # --- Install and start on each Linux distribution --------------------------
+  linux-install:
+    name: Install on ${{ matrix.name }}
+    needs: export
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Debian 13,        image: "debian:13",                        kind: deb }
+          - { name: Ubuntu 26.04,     image: "ubuntu:26.04",                     kind: deb }
+          - { name: Linux Mint 22.3,  image: "linuxmintd/mint22.3-amd64:latest", kind: deb }
+          - { name: Fedora 45,        image: "fedora:45",                        kind: rpm }
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: RadioProp-linux-${{ matrix.kind }}
+          path: pkg
+
+      - name: Install
+        run: |
+          if [ "${{ matrix.kind }}" = deb ]; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ./pkg/radioprop_*_amd64.deb
+          else
+            dnf install -y ./pkg/radioprop-*.x86_64.rpm
+          fi
+
+      - name: Start and self-check
+        run: |
+          radioprop --headless -- --selfcheck | tee selfcheck.log
+          grep -q "ITM largest difference" selfcheck.log
+          grep -q "^Link:" selfcheck.log
+          test -f /usr/share/applications/radioprop.desktop
+
+  # --- Release ----------------------------------------------------------------
+  release:
+    name: Draft GitHub Release
+    if: github.ref_type == 'tag'
+    needs: [export, macos-dmg, linux-install]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: RadioProp-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --draft \
+            --title "RadioProp ${GITHUB_REF_NAME#v}" \
+            --generate-notes

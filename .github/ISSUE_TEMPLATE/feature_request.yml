@@ -1,0 +1,16 @@
+name: Feature request
+description: Suggest an idea for RadioProp
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What would you like to do?
+      description: The planning problem you're trying to solve.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How RadioProp could help. Sources (ITU-R, FCC, papers) are welcome for model changes.

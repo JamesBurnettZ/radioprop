@@ -1,0 +1,9 @@
+# Normalize text to LF; Godot and the build scripts expect it.
+* text=auto eol=lf
+
+*.png  binary
+*.ico  binary
+*.tif  binary
+*.tiff binary
+*.hgt  binary
+*.zip  binary

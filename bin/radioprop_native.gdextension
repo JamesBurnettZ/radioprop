@@ -1,0 +1,13 @@
+[configuration]
+
+entry_symbol = "radioprop_native_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+
+windows.debug.x86_64 = "res://bin/radioprop_native.dll"
+windows.release.x86_64 = "res://bin/radioprop_native.dll"
+linux.debug.x86_64 = "res://bin/libradioprop_native.so"
+linux.release.x86_64 = "res://bin/libradioprop_native.so"
+macos.debug = "res://bin/libradioprop_native.macos.dylib"
+macos.release = "res://bin/libradioprop_native.macos.dylib"

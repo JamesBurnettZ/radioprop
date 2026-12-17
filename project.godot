@@ -1,0 +1,33 @@
+; Engine configuration file.
+config_version=5
+
+[application]
+
+config/name="RadioProp"
+config/version="0.10.0"
+config/description="Terrain-based VHF/UHF radio propagation analysis for 2 meter, 70 cm and GMRS. Results are estimates, not guarantees."
+run/main_scene="res://scenes/main.tscn"
+run/low_processor_mode=true
+run/max_fps=60
+config/features=PackedStringArray("4.8", "Forward Plus")
+config/icon="res://icon.svg"
+config/windows_native_icon="res://assets/icons/radioprop.ico"
+boot_splash/bg_color=Color(0.043, 0.114, 0.227, 1)
+
+[display]
+
+window/size/viewport_width=1440
+window/size/viewport_height=860
+window/size/window_width_override=1920
+window/size/window_height_override=1080
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[physics]
+
+3d/physics_engine="Jolt Physics"
+3d/default_gravity=9.8
+
+[rendering]
+
+anti_aliasing/quality/msaa_3d=2

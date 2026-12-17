@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- RadioProp: a mast on a ridge, sending waves over layered terrain. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b1d3a"/>
+      <stop offset="0.65" stop-color="#16406e"/>
+      <stop offset="1" stop-color="#1f5f8f"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f8f83"/>
+      <stop offset="1" stop-color="#1d6a63"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4caf50"/>
+      <stop offset="1" stop-color="#2e7d32"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffb347"/>
+      <stop offset="1" stop-color="#ff7a18"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="8" y="8" width="240" height="240" rx="52"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="8" y="8" width="240" height="240" fill="url(#sky)"/>
+
+    <!-- propagation waves, centred on the beacon -->
+    <g fill="none" stroke="url(#wave)" stroke-linecap="round">
+      <path d="M 107.2 58 A 24 24 0 0 1 148.8 58" stroke-width="10"/>
+      <path d="M 91.6 49 A 42 42 0 0 1 164.4 49" stroke-width="9" opacity="0.75"/>
+      <path d="M 76 40 A 60 60 0 0 1 180 40" stroke-width="8" opacity="0.5"/>
+    </g>
+
+    <!-- far ridge -->
+    <path d="M 8 188 L 52 150 L 80 166 L 128 112 L 176 160 L 204 142 L 248 178 L 248 248 L 8 248 Z" fill="url(#far)"/>
+    <!-- contour lines on the far ridge -->
+    <path d="M 70 176 L 128 128 L 186 172" fill="none" stroke="#7fd1c3" stroke-width="3" stroke-opacity="0.45" stroke-linejoin="round"/>
+    <path d="M 40 196 L 128 146 L 214 190" fill="none" stroke="#7fd1c3" stroke-width="3" stroke-opacity="0.3" stroke-linejoin="round"/>
+
+    <!-- near hills -->
+    <path d="M 8 214 Q 60 184 108 206 T 200 198 T 248 204 L 248 248 L 8 248 Z" fill="url(#near)"/>
+
+    <!-- mast: a lattice tower on the summit -->
+    <g stroke="#f4f7fb" stroke-linecap="round" stroke-linejoin="round" fill="none">
+      <path d="M 116 118 L 128 76 L 140 118" stroke-width="7"/>
+      <path d="M 120 104 L 136 104 M 123.4 92 L 132.6 92" stroke-width="4"/>
+      <path d="M 120 104 L 132.6 92 M 136 104 L 123.4 92" stroke-width="3"/>
+    </g>
+    <circle cx="128" cy="70" r="8" fill="#ff7a18" stroke="#fff3e0" stroke-width="3"/>
+  </g>
+
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="none" stroke="#ffffff" stroke-opacity="0.12" stroke-width="3"/>
+</svg>

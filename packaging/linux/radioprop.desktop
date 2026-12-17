@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=RadioProp
+GenericName=Radio Propagation Planner
+Comment=Plan GMRS, 2 m and 70 cm radio coverage over real 3D terrain
+Exec=radioprop
+Icon=radioprop
+Terminal=false
+Categories=Science;Engineering;HamRadio;
+Keywords=radio;propagation;GMRS;ham;amateur;VHF;UHF;coverage;terrain;Longley-Rice;ITM;repeater;
+StartupWMClass=RadioProp
+PrefersNonDefaultGPU=true
