@@ -18,18 +18,91 @@ Ref<TerrainData> TerrainData::create(const PackedFloat32Array &p_heights, int64_
 	t->nx = p_nx;
 	t->nz = p_nz;
 	t->cell_m = p_cell_m;
-	t->min_m = kInf;
-	t->max_m = -kInf;
-	t->collision_heights.resize(p_heights.size());
+	float lo = INFINITY, hi = -INFINITY;
 	const float *from = p_heights.ptr();
-	float *to = t->collision_heights.ptrw();
 	for (int64_t k = 0; k < p_heights.size(); k++) {
-		const double h = from[k];
-		t->min_m = minf(t->min_m, h);
-		t->max_m = maxf(t->max_m, h);
-		to[k] = (float)(h / p_cell_m);
+		lo = from[k] < lo ? from[k] : lo;
+		hi = from[k] > hi ? from[k] : hi;
 	}
+	t->min_m = lo;
+	t->max_m = hi;
 	return t;
+}
+
+// A w x h block of samples taking every stride-th one from column i0, row j0,
+// times scale. Samples past the edge repeat the edge. terrain.gd draws and
+// collides with these, so they are always real samples, never blends.
+PackedFloat32Array TerrainData::grid(int64_t i0, int64_t j0, int64_t w, int64_t h, int64_t stride, double scale) const {
+	PackedFloat32Array out;
+	if (w < 1 || h < 1 || stride < 1 || heights.is_empty()) {
+		return out;
+	}
+	out.resize(w * h);
+	float *to = out.ptrw();
+	const float *from = heights.ptr();
+	for (int64_t j = 0; j < h; j++) {
+		const float *row = from + clampl(j0 + j * stride, 0, nz - 1) * nx;
+		for (int64_t i = 0; i < w; i++) {
+			to[j * w + i] = (float)(row[clampl(i0 + i * stride, 0, nx - 1)] * scale);
+		}
+	}
+	return out;
+}
+
+// Where a ray first meets the ground, or Vector3(INF, INF, INF) if it misses the
+// map. Steps half a grid square at a time, then narrows down the crossing.
+Vector3 TerrainData::ray_hit(const Vector3 &from, const Vector3 &direction, double length) const {
+	const Vector3 miss(INFINITY, INFINITY, INFINITY);
+	const Vector3 d = direction.normalized();
+	if (heights.is_empty() || d.is_zero_approx()) {
+		return miss;
+	}
+	const Vector2 half = size_m() * (real_t)0.5;
+	// Only the part of the ray inside the box that holds the land.
+	double t0 = 0.0, t1 = length;
+	const double lo[3] = { -half.x, min_m - 1.0, -half.y }, hi[3] = { half.x, max_m + 1.0, half.y };
+	for (int axis = 0; axis < 3; axis++) {
+		const double o = from[axis], v = d[axis];
+		if (std::fabs(v) < 1e-12) {
+			if (o < lo[axis] || o > hi[axis]) {
+				return miss;
+			}
+			continue;
+		}
+		double a = (lo[axis] - o) / v, b = (hi[axis] - o) / v;
+		if (a > b) {
+			std::swap(a, b);
+		}
+		t0 = maxf(t0, a);
+		t1 = minf(t1, b);
+	}
+	if (t0 > t1) {
+		return miss;
+	}
+	const auto above = [&](double t) {
+		const Vector3 p = from + d * (real_t)t;
+		return p.y - get_height(p.x, p.z);
+	};
+	const double step = cell_m * 0.5;
+	double before = t0;
+	if (above(before) <= 0.0) {
+		return from + d * (real_t)before;
+	}
+	for (double t = t0 + step;; t += step) {
+		const double at = minf(t, t1);
+		if (above(at) <= 0.0) {
+			double a = before, b = at;
+			for (int k = 0; k < 30; k++) {
+				const double m = (a + b) * 0.5;
+				(above(m) > 0.0 ? a : b) = m;
+			}
+			return from + d * (real_t)b;
+		}
+		if (at >= t1) {
+			return miss;
+		}
+		before = at;
+	}
 }
 
 bool TerrainData::contains(double x, double z) const {
@@ -155,7 +228,8 @@ void TerrainData::_bind_methods() {
 	BIND(TerrainData, Variant::DICTIONARY, geo);
 	BIND(TerrainData, Variant::PACKED_BYTE_ARRAY, landcover);
 	BIND(TerrainData, Variant::ARRAY, outlines);
-	BIND(TerrainData, Variant::PACKED_FLOAT32_ARRAY, collision_heights);
+	ClassDB::bind_method(D_METHOD("grid", "i0", "j0", "w", "h", "stride", "scale"), &TerrainData::grid);
+	ClassDB::bind_method(D_METHOD("ray_hit", "from", "direction", "length"), &TerrainData::ray_hit);
 	ClassDB::bind_method(D_METHOD("size_m"), &TerrainData::size_m);
 	ClassDB::bind_method(D_METHOD("contains", "x", "z"), &TerrainData::contains);
 	ClassDB::bind_method(D_METHOD("get_height", "x", "z"), &TerrainData::get_height);
@@ -244,12 +318,13 @@ static uint8_t nlcd_to_cover(int code) {
 
 // Invents patches of woodland covering foliage_pct percent of the map.
 Ref<Vegetation> Vegetation::procedural(const Ref<TerrainData> &terrain, double foliage_pct) {
-	constexpr int SIDE = 512;
 	Ref<Vegetation> veg;
 	ERR_FAIL_COND_V(terrain.is_null(), veg);
 	veg.instantiate();
 	const Vector2 size = terrain->size_m();
-	veg->cell_m = maxf(size.x, size.y) / SIDE;
+	// Squares of about 50 m or less: 512 a side, more on a big map.
+	const double side = clampd(std::ceil(maxf(size.x, size.y) / 50.0), 512.0, 2048.0);
+	veg->cell_m = maxf(size.x, size.y) / side;
 	veg->nx = maxi(1, std::llround((double)size.x / veg->cell_m));
 	veg->nz = maxi(1, std::llround((double)size.y / veg->cell_m));
 	const int64_t count = veg->nx * veg->nz;

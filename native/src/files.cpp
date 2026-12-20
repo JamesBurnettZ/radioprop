@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 static Dictionary failed(const String &message) {
@@ -396,6 +397,8 @@ struct Tile {
 	int64_t compression = 1, predictor = 1, bits = 16, format = 2;
 	bool is_hgt = false;
 	std::unordered_map<int64_t, std::vector<float>> cache;
+	int64_t last_id = -1;               // the block used last, found without the map
+	const std::vector<float> *last = nullptr;
 
 	std::vector<float> read_block(int64_t id) {
 		if (is_hgt) { // plain big-endian 16-bit numbers
@@ -428,17 +431,33 @@ struct Tile {
 		row = clampl(row, 0, height - 1);
 		const int64_t across = (width + block_w - 1) / block_w;
 		const int64_t id = (row / block_h) * across + column / block_w;
-		auto found = cache.find(id);
-		if (found == cache.end()) {
-			found = cache.emplace(id, read_block(id)).first;
+		if (id != last_id) {
+			auto found = cache.find(id);
+			if (found == cache.end()) {
+				found = cache.emplace(id, read_block(id)).first;
+			}
+			last_id = id;
+			last = &found->second;
 		}
-		const std::vector<float> &block = found->second;
+		const std::vector<float> &block = *last;
 		if (block.empty()) {
 			error = "Part of an elevation file is damaged or uses an unsupported format.";
 			return kNan;
 		}
 		const double v = block[(row % block_h) * block_w + column % block_w];
 		return v > -500.0 && v < 9000.0 ? v : kNan; // outside this range means "no data"
+	}
+
+	// Lets go of the blocks above this row, which a north-to-south pass no
+	// longer needs, so a whole tile never sits in memory twice.
+	void forget_above(int64_t row) {
+		const int64_t across = (width + block_w - 1) / block_w;
+		const int64_t first_kept = maxi(row, 0) / block_h * across;
+		for (auto it = cache.begin(); it != cache.end();) {
+			it = it->first < first_kept ? cache.erase(it) : std::next(it);
+		}
+		last_id = -1;
+		last = nullptr;
 	}
 
 	// Height at a latitude and longitude, mixing the four nearest samples. NaN
@@ -611,72 +630,164 @@ Dictionary DemImport::inspect(const PackedStringArray &paths) {
 	return d;
 }
 
-// Cuts a square out of the tiles. Returns {"terrain"} or {"error"}. Slow: run on a
-// worker thread.
-Dictionary DemImport::build(const PackedStringArray &paths, double lat, double lon, double size_km) {
-	constexpr int SAMPLES = 1025;
-	std::vector<std::unique_ptr<Tile>> tiles;
+static std::atomic<int64_t> g_rows_done{ 0 };
+static std::atomic<int64_t> g_rows_total{ 0 };
+
+// How far the running build() has got, 0 to 1.
+double DemImport::progress() {
+	const int64_t total = g_rows_total.load();
+	return total > 0 ? minf((double)g_rows_done.load() / total, 1.0) : 0.0;
+}
+
+// Turns the whole area of the tiles into a map, keeping every sample: the
+// largest rectangle, in meters, that fits inside them. The spacing is that of the
+// finest file, unless that would take more than max_samples (several tiles at
+// once), when it widens just enough. Returns {"terrain"} or {"error"}. Slow:
+// run on a worker thread. It shares the work over the processor's cores.
+Dictionary DemImport::build(const PackedStringArray &paths, int64_t max_samples) {
+	g_rows_done = 0;
+	g_rows_total = 0;
+	if (paths.is_empty()) {
+		return failed("No files were chosen.");
+	}
+	double south = kInf, north = -kInf, west = kInf, east = -kInf, finest = kInf;
 	for (int64_t k = 0; k < paths.size(); k++) {
-		tiles.push_back(open_tile(paths[k]));
-		if (!tiles.back()->error.is_empty()) {
-			return failed(tiles.back()->error);
-		}
-	}
-	const double cell = size_km * 1000.0 / (SAMPLES - 1);
-	PackedFloat32Array heights;
-	heights.resize(SAMPLES * SAMPLES);
-	float *h = heights.ptrw();
-	const int64_t count = heights.size();
-	int64_t missing = 0;
-	double total = 0.0;
-	for (int j = 0; j < SAMPLES; j++) {
-		for (int i = 0; i < SAMPLES; i++) {
-			double at_lat, at_lon;
-			TerrainData::locate(lat, lon, (i - (SAMPLES - 1) * 0.5) * cell, (j - (SAMPLES - 1) * 0.5) * cell, at_lat, at_lon);
-			double v = kNan;
-			for (const auto &t : tiles) {
-				v = t->height_at(at_lat, at_lon);
-				if (!std::isnan(v)) {
-					break;
-				}
-			}
-			if (std::isnan(v)) {
-				missing++;
-			} else {
-				total += v;
-			}
-			h[j * SAMPLES + i] = (float)v;
-		}
-	}
-	for (const auto &t : tiles) {
+		const std::unique_ptr<Tile> t = open_tile(paths[k]);
 		if (!t->error.is_empty()) {
 			return failed(t->error);
 		}
+		south = minf(south, t->north - t->step_lat * (t->height - 1));
+		north = maxf(north, t->north);
+		west = minf(west, t->west);
+		east = maxf(east, t->west + t->step_lon * (t->width - 1));
+		finest = minf(finest, t->step_lat);
 	}
-	if (missing > count * 0.2) {
-		return failed(vformat("%d%% of that area is outside the file(s). Pick a center inside the tile, a smaller size, or open the neighboring tiles too.",
-				(int64_t)std::llround(100.0 * missing / count)));
+	// The same ellipsoid as TerrainData::locate().
+	constexpr double E2 = 0.00669437999, A = 6378137.0;
+	const double lat0 = (south + north) * 0.5, lon0 = (west + east) * 0.5;
+	const double s0 = std::sin(radians(lat0));
+	const double w0 = 1.0 - E2 * s0 * s0;
+	const double north_radius = A * (1.0 - E2) / (w0 * std::sqrt(w0));
+	const double east_radius = A / std::sqrt(w0);
+	// East-west the files are narrowest at the edge farthest from the equator.
+	const double far_lat = std::fabs(north) > std::fabs(south) ? north : south;
+	const double half_x = radians(east - west) * 0.5 * east_radius * std::cos(radians(far_lat)) - 1.0;
+	// A line of constant z curves away from its parallel toward the corners:
+	// leave room for that bend at the edge it bends past.
+	const double bend = half_x * half_x * std::fabs(std::tan(radians(lat0))) / (2.0 * east_radius); // meters
+	const double half_z = radians(north - south) * 0.5 * north_radius - bend - 1.0;
+	if (!(half_x > 100.0 && half_z > 100.0)) {
+		return failed("The files cover too small an area.");
 	}
-	if (missing > 0) {
+	double cell = radians(finest) * north_radius;
+	int64_t nx = (int64_t)std::floor(2.0 * half_x / cell) + 1;
+	int64_t nz = (int64_t)std::floor(2.0 * half_z / cell) + 1;
+	max_samples = maxi(max_samples, 4);
+	if (nx * nz > max_samples) {
+		cell *= std::sqrt((double)nx * nz / max_samples);
+	}
+	for (;;) {
+		nx = (int64_t)std::floor(2.0 * half_x / cell) + 1;
+		nz = (int64_t)std::floor(2.0 * half_z / cell) + 1;
+		if (nx * nz <= max_samples) {
+			break;
+		}
+		cell *= 1.01;
+	}
+	g_rows_total = nz;
+
+	PackedFloat32Array heights;
+	heights.resize(nx * nz);
+	float *h = heights.ptrw();
+	const int64_t count = nx * nz;
+	const double tan0 = std::tan(radians(lat0));
+	const double to_deg = 180.0 / kPi;
+
+	// Each thread takes a band of rows, north to south, with its own open files.
+	const int threads = (int)clampl((int64_t)std::thread::hardware_concurrency(), 1, 16);
+	std::vector<int64_t> missing(threads, 0);
+	std::vector<double> total(threads, 0.0);
+	std::vector<String> errors(threads);
+	std::vector<std::thread> pool;
+	for (int n = 0; n < threads; n++) {
+		pool.emplace_back([&, n]() {
+			std::vector<std::unique_ptr<Tile>> tiles;
+			for (int64_t k = 0; k < paths.size(); k++) {
+				tiles.push_back(open_tile(paths[k]));
+			}
+			const int64_t first = nz * n / threads, last = nz * (n + 1) / threads;
+			for (int64_t j = first; j < last; j++) {
+				const double z = (j - (nz - 1) * 0.5) * cell;
+				const double row_lat = radians(lat0) - z / north_radius;
+				// Northmost latitude this row reaches; blocks above it are done with.
+				const double top = (row_lat + (tan0 < 0.0 ? -half_x * half_x * tan0 / (2.0 * north_radius * east_radius) : 0.0)) * to_deg;
+				for (auto &t : tiles) {
+					t->forget_above((int64_t)std::floor((t->north - top) / t->step_lat) - 1);
+				}
+				float *out = h + j * nx;
+				for (int64_t i = 0; i < nx; i++) {
+					const double x = (i - (nx - 1) * 0.5) * cell;
+					const double lat = row_lat - x * x * tan0 / (2.0 * north_radius * east_radius);
+					const double lon = radians(lon0) + x / (east_radius * std::cos(lat));
+					double v = kNan;
+					for (auto &t : tiles) {
+						v = t->height_at(lat * to_deg, lon * to_deg);
+						if (!std::isnan(v)) {
+							break;
+						}
+					}
+					if (std::isnan(v)) {
+						missing[n]++;
+					} else {
+						total[n] += v;
+					}
+					out[i] = (float)v;
+				}
+				g_rows_done++;
+			}
+			for (auto &t : tiles) {
+				if (!t->error.is_empty()) {
+					errors[n] = t->error;
+				}
+			}
+		});
+	}
+	for (auto &t : pool) {
+		t.join();
+	}
+	int64_t missed = 0;
+	double sum = 0.0;
+	for (int n = 0; n < threads; n++) {
+		if (!errors[n].is_empty()) {
+			return failed(errors[n]);
+		}
+		missed += missing[n];
+		sum += total[n];
+	}
+	if (missed > count * 0.2) {
+		return failed(vformat("%d%% of the area is not in the file(s). Choose tiles that touch each other.",
+				(int64_t)std::llround(100.0 * missed / count)));
+	}
+	if (missed > 0) {
 		// Copies the nearest known height to the west, else the one above.
-		const float average = (float)(total / (count - missing));
+		const float average = (float)(sum / (count - missed));
 		for (int64_t k = 0; k < count; k++) {
 			if (std::isnan(h[k])) {
-				h[k] = k % SAMPLES > 0 ? h[k - 1] : (k >= SAMPLES ? h[k - SAMPLES] : average);
+				h[k] = k % nx > 0 ? h[k - 1] : (k >= nx ? h[k - nx] : average);
 			}
 		}
 	}
-	Ref<TerrainData> terrain = TerrainData::create(heights, SAMPLES, SAMPLES, cell);
+	Ref<TerrainData> terrain = TerrainData::create(heights, nx, nz, cell);
 	if (terrain.is_null()) {
 		return failed("The map size must be above zero.");
 	}
-	terrain->title = "Downloaded elevation data";
-	if (missing > 0) {
-		terrain->title += vformat(" (%.1f%% filled in)", maxf(100.0 * missing / count, 0.1));
+	terrain->title = paths.size() == 1 ? paths[0].get_file() : vformat("%d elevation files", paths.size());
+	if (missed > 0) {
+		terrain->title += vformat(" (%.1f%% filled in)", maxf(100.0 * missed / count, 0.1));
 	}
 	Dictionary geo;
-	geo["lat"] = lat;
-	geo["lon"] = lon;
+	geo["lat"] = lat0;
+	geo["lon"] = lon0;
 	terrain->geo = geo;
 	Dictionary d;
 	d["terrain"] = terrain;
@@ -687,7 +798,8 @@ double DemImport::height_at(const String &path, double lat, double lon) { return
 
 void DemImport::_bind_methods() {
 	STATIC(DemImport, inspect, "paths");
-	STATIC(DemImport, build, "paths", "lat", "lon", "size_km");
+	ClassDB::bind_static_method("DemImport", D_METHOD("build", "paths", "max_samples"), &DemImport::build, DEFVAL(kMaxSamples));
+	STATIC(DemImport, progress);
 #ifdef RADIOPROP_TEST_API
 	STATIC(DemImport, height_at, "path", "lat", "lon");
 #endif

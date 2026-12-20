@@ -4,7 +4,7 @@ extends CanvasLayer
 
 signal terrain_requested(options: Dictionary)
 signal dem_chosen(json_path: String)
-signal tiles_chosen(paths: PackedStringArray, lat: float, lon: float, size_km: float)
+signal tiles_chosen(paths: PackedStringArray)
 signal overlay_toggled(param: StringName, enabled: bool)
 signal top_down_toggled(enabled: bool)
 signal spin_pressed
@@ -34,6 +34,7 @@ enum CoverageMode { OFF, SIGNAL, SIGHT }
 const RESULTS_HEIGHT := 270.0
 
 const SAMPLE_DEM := "res://data/augusta_va.json"
+const HOW_TO_DOWNLOAD := "On the USGS site: zoom to your area, tick Elevation Products (3DEP), then 1/3 arc-second DEM (or 1 arc-second), press Search Products, and download one GeoTIFF. Several results for the same tile are just different years: take the newest. Open the file here and the whole tile loads, every sample of it. If your area crosses a tile edge, download the neighbors too and select them together."
 const DOWNLOAD_URL := "https://apps.nationalmap.gov/downloader/"
 const SIZES_MI: Array[int] = [3, 6, 12, 25]
 const RADII_MI: Array[int] = [3, 6, 12, 25, 0]  ## 0 = whole map.
@@ -75,11 +76,11 @@ var _status := Label.new()
 var _top_down: CheckButton
 var _open_dialog := FileDialog.new()
 var _save_dialog := FileDialog.new()
-var _import_dialog := ConfirmationDialog.new()
-var _import_paths := PackedStringArray()
-var _lat: SpinBox
-var _lon: SpinBox
-var _import_size: SpinBox
+var _loading := PanelContainer.new()
+var _loading_title := Label.new()
+var _loading_bar := ProgressBar.new()
+var _loading_detail := Label.new()
+var _welcome := PanelContainer.new()
 var spot_problem := Callable()  ## Set by main.gd: (lat, lon) -> what is wrong, or "".
 var _reset_dialog := ConfirmationDialog.new()
 var _view_controls := {}  ## Name -> control on the View tab, for saving.
@@ -151,6 +152,8 @@ func _ready() -> void:
 		_side.offset_bottom = -12.0 - used
 		overlay.bottom_inset = used)
 	root.add_child(results)
+	_build_loading(root)
+	_build_welcome(root)
 	_build_dialogs()
 	add_child(methods)
 	_refresh_source()
@@ -323,7 +326,7 @@ func _build_terrain() -> Control:
 	_source = UiKit.options(["Flat", "Mountainous", "Real elevation data"], Source.REAL, func(i: int) -> void:
 		_refresh_source()
 		if i == Source.REAL:
-			dem_chosen.emit(SAMPLE_DEM)
+			open_files()
 		else:
 			_request())
 	UiKit.section(box, "Map source")
@@ -347,9 +350,9 @@ func _build_terrain() -> Control:
 
 	_real_box.add_child(UiKit.button("Load sample: Augusta County, Virginia", func() -> void: dem_chosen.emit(SAMPLE_DEM)))
 	_real_box.add_child(UiKit.button("Get elevation data (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
-	_real_box.add_child(UiKit.button("Open elevation file...", func() -> void: _open_dialog.popup_centered_ratio(0.7),
+	_real_box.add_child(UiKit.button("Open elevation file...", open_files,
 			"GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py"))
-	_real_box.add_child(UiKit.note("On the USGS site: zoom to your area, tick Elevation Products (3DEP), then 1 arc-second DEM, press Search Products, and download the GeoTIFF. Open that file here. If your area crosses a tile edge, download the neighbors too and select them together."))
+	_real_box.add_child(UiKit.note(HOW_TO_DOWNLOAD))
 	box.add_child(_real_box)
 	UiKit.section(box, "This map")
 	box.add_child(_info)
@@ -382,6 +385,8 @@ func _build_view() -> Control:
 		box.add_child(UiKit.toggle(item[0], true, func(on: bool) -> void: overlay_toggled.emit(item[1], on)))
 	box.add_child(UiKit.toggle("1 mile grid", true, func(on: bool) -> void: overlay_toggled.emit(&"show_grid", on), "Every fifth line is heavier."))
 	box.add_child(UiKit.toggle("Borders", true, func(on: bool) -> void: overlay.show_borders = on))
+	box.add_child(UiKit.toggle("Elevations on tags and obstructions", true, func(on: bool) -> void: overlay.show_elevation = on,
+			"Ground elevation beside stations and pins, and at the top of a hill that blocks a link."))
 	box.add_child(UiKit.toggle("Line of sight (link lines)", true, func(on: bool) -> void: overlay.show_links = on))
 	box.add_child(UiKit.toggle("Radio horizon of selected station", false, func(on: bool) -> void: overlay.show_horizon = on,
 			"How far this antenna could see over a perfectly smooth earth."))
@@ -566,8 +571,7 @@ func _build_gps_dialog() -> void:
 
 ## Dots instead of numbers wherever coordinates are typed in.
 func _mask_gps_fields() -> void:
-	for field: LineEdit in [_gps_text, _lat.get_line_edit(), _lon.get_line_edit()]:
-		field.secret = hide_gps
+	_gps_text.secret = hide_gps
 
 
 ## Says how the pasted text was understood, before anything is dropped.
@@ -713,26 +717,13 @@ func _build_dialogs() -> void:
 	_save_dialog.file_selected.connect(func(path: String) -> void: csv_path_chosen.emit(path))
 	add_child(_save_dialog)
 
-	_import_dialog.title = "Choose the area to load"
-	_import_dialog.ok_button_text = "Load"
-	var box := VBoxContainer.new()
-	box.add_child(UiKit.note("Center of the map. It starts at the middle of the file(s). Tip: right-click a place in most web maps to copy its coordinates."))
-	_lat = UiKit.number(-90, 90, 0.0001, 0, func(_v: float) -> void: pass)
-	_lon = UiKit.number(-180, 180, 0.0001, 0, func(_v: float) -> void: pass)
-	_import_size = UiKit.number(1, 50, 1, 12, func(_v: float) -> void: pass)
-	_mask_gps_fields()
-	box.add_child(UiKit.row("Latitude", _lat))
-	box.add_child(UiKit.row("Longitude", _lon, "West is negative."))
-	box.add_child(UiKit.row("Size (miles)", _import_size))
-	_import_dialog.add_child(box)
-	_import_dialog.confirmed.connect(func() -> void:
-		for s: SpinBox in [_lat, _lon, _import_size]:
-			s.apply()
-		tiles_chosen.emit(_import_paths, _lat.value, _lon.value, _import_size.value * Units.METERS_PER_MILE / 1000.0))
-	add_child(_import_dialog)
 
 
-## A .json loads at once. Raw tiles first ask which part to use.
+func open_files() -> void:
+	_open_dialog.popup_centered_ratio(0.7)
+
+
+## Loads the files: a .json as it is, downloaded tiles whole.
 func choose_files(paths: PackedStringArray) -> void:
 	if paths.is_empty():
 		return
@@ -743,11 +734,76 @@ func choose_files(paths: PackedStringArray) -> void:
 	if found.has("error"):
 		set_status(found["error"], true)
 		return
-	var center: Vector2 = found["middle"]
-	_import_paths = paths
-	_lat.value = center.x
-	_lon.value = center.y
-	_import_dialog.popup_centered(Vector2i(380, 240))
+	tiles_chosen.emit(paths)
+
+
+## The box in the middle of the screen while a map loads. fraction < 0 means
+## "busy, but no telling how far along".
+func show_loading(title: String, fraction: float, detail: String) -> void:
+	_welcome.hide()
+	_loading.show()
+	_loading_title.text = title
+	_loading_bar.indeterminate = fraction < 0.0
+	if fraction >= 0.0:
+		_loading_bar.value = fraction * 100.0
+	_loading_detail.text = detail
+
+
+func hide_loading() -> void:
+	_loading.hide()
+
+
+## Shown while there is no map at all.
+func show_welcome(on: bool) -> void:
+	_welcome.visible = on
+	if on:
+		tab = 0
+
+
+func _build_loading(root: Control) -> void:
+	_loading.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_loading.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_loading.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_loading.custom_minimum_size = Vector2(480, 0)
+	_loading.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_loading.hide()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	_loading_title.add_theme_font_size_override("font_size", 20)
+	_loading_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_loading_title)
+	_loading_bar.custom_minimum_size = Vector2(440, 26)
+	_loading_bar.show_percentage = true
+	box.add_child(_loading_bar)
+	_loading_detail.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_detail.modulate = Color(0.8, 0.85, 0.95)
+	box.add_child(_loading_detail)
+	_loading.add_child(UiKit.pad(box, 18))
+	root.add_child(_loading)
+
+
+func _build_welcome(root: Control) -> void:
+	_welcome.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_welcome.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_welcome.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_welcome.custom_minimum_size = Vector2(520, 0)
+	_welcome.hide()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	var title := Label.new()
+	title.text = "Load elevation data to start"
+	title.add_theme_font_size_override("font_size", 22)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+	var how := UiKit.note(HOW_TO_DOWNLOAD)
+	how.custom_minimum_size.x = 480
+	box.add_child(how)
+	var open := UiKit.button("Open elevation file...", open_files, "GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py")
+	open.add_theme_font_size_override("font_size", 18)
+	box.add_child(open)
+	box.add_child(UiKit.button("Get elevation data (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
+	_welcome.add_child(UiKit.pad(box, 20))
+	root.add_child(_welcome)
 
 
 func _request() -> void:

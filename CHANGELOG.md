@@ -4,6 +4,28 @@ All notable changes to RadioProp are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- Opening a downloaded tile loads the whole tile, with every elevation sample, in
+  place of a square of up to 50 miles thinned out to about a million samples. A
+  1/3 arc-second USGS tile (55 x 69 miles) keeps a sample every 34 ft, and
+  every calculation uses them all. Several tiles at once are thinned only as
+  much as needed to stay near 480 MB.
+- The 3D view draws the whole map coarsely and a patch around the view sharply,
+  down to every sample when close in.
+- A progress bar with the time left shows while a map loads.
+- The app no longer opens the Augusta County sample by itself. It starts by
+  asking for elevation data; the sample is still on the Terrain tab.
+
+### Added
+- Ground elevation beside station tags and GPS pins, and at a hill that blocks a
+  link, whose red cross now sits in a warning triangle. *View > Elevations on
+  tags and obstructions* turns the numbers off.
+
+### Removed
+- The *Choose the area to load* window (center and size): no longer needed.
+
 ## [0.10.0] - 2026-12-17
 
 First public test release. Formerly *GMRS Coverage Planner*.

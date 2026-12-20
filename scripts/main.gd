@@ -31,6 +31,7 @@ var vision := Vision.OFF
 var shell := false              ## Pattern shell in first person.
 
 var _task := -1                 ## Terrain worker, or -1.
+var _task_began := 0            ## When it started, in ms.
 var _queued := {}               ## Latest map asked for meanwhile.
 var _loading := {}              ## Map being loaded now. See _load_map().
 var _map := {}                  ## Map on screen.
@@ -77,8 +78,8 @@ func _ready() -> void:
 
 	ui.terrain_requested.connect(_on_terrain_requested)
 	ui.dem_chosen.connect(func(path: String) -> void: _start({"kind": "json", "path": path}))
-	ui.tiles_chosen.connect(func(paths: PackedStringArray, lat: float, lon: float, km: float) -> void:
-		_start({"kind": "tiles", "paths": Array(paths), "lat": lat, "lon": lon, "km": km}))
+	ui.tiles_chosen.connect(func(paths: PackedStringArray) -> void:
+		_start({"kind": "tiles", "paths": Array(paths)}))
 	ui.overlay_toggled.connect(terrain.set_overlay)
 	ui.top_down_toggled.connect(camera.set_top_down)
 	ui.reset_view_pressed.connect(camera.frame_map)
@@ -140,12 +141,15 @@ func _ready() -> void:
 	if "--selfcheck" in OS.get_cmdline_user_args():
 		_remembering = false
 		_self_check()
+		_start({"kind": "json", "path": UIPanel.SAMPLE_DEM})
+		return
 	_recall()
 
 
 # --- Remembering between runs ----------------------------------------------
 
-## Opens what was on screen last time, or the sample map.
+## Opens what was on screen last time. With nothing saved there is no map until
+## one is loaded.
 func _recall() -> void:
 	var saved := AppMemory.recall() if _remembering else {}
 	pins = AppMemory.usable_pins(saved.get("pins"))
@@ -168,7 +172,7 @@ func _recall() -> void:
 		_recalled = saved
 		_start(saved["map"])
 	else:
-		_start({"kind": "json", "path": UIPanel.SAMPLE_DEM})
+		ui.show_welcome(true)
 
 
 func _save() -> void:
@@ -328,9 +332,8 @@ static func _is_map(m: Variant) -> bool:
 	match m.get("kind"):
 		"json":
 			return m.get("path") is String
-		"tiles":
-			return m.get("paths") is Array and m["paths"].all(func(p: Variant) -> bool: return p is String) \
-					and m.get("lat") is float and m.get("lon") is float and m.get("km") is float and m["km"] >= 1.0 and m["km"] <= 100.0
+		"tiles":  # older versions also saved a center and size; the whole tile loads now
+			return m.get("paths") is Array and not m["paths"].is_empty() and m["paths"].all(func(p: Variant) -> bool: return p is String)
 		"made":
 			return m.get("source") in [0.0, 1.0] and m.get("size_m") is float and m["size_m"] >= 1000.0 and m["size_m"] <= 100000.0 \
 					and m.get("seed") is float and m.get("relief_m") is float
@@ -373,7 +376,7 @@ static func _load_map(m: Dictionary) -> Dictionary:
 		"json":
 			return TerrainLoader.load_json(m["path"])
 		"tiles":
-			return DemImport.build(PackedStringArray(m["paths"]), m["lat"], m["lon"], m["km"])
+			return DemImport.build(PackedStringArray(m["paths"]))
 	if int(m["source"]) == UIPanel.Source.FLAT:
 		return {"terrain": TerrainGenerator.flat(m["size_m"])}
 	return {"terrain": TerrainGenerator.mountainous(m["size_m"], int(m["seed"]), m["relief_m"])}
@@ -384,7 +387,9 @@ func _start(map: Dictionary) -> void:
 		_queued = map
 		return
 	_loading = map
-	ui.set_status("Preparing terrain...")
+	_task_began = Time.get_ticks_msec()
+	ui.set_status("")
+	_show_loading()
 	var foliage := ui.environment.env.foliage_pct
 	_task = WorkerThreadPool.add_task(func() -> void:
 		var result := _load_map(map)
@@ -397,9 +402,28 @@ static func _make_woods(t: TerrainData, foliage: float) -> Vegetation:
 	return Vegetation.procedural(t, foliage) if t.landcover.is_empty() else Vegetation.surveyed(t)
 
 
+## The loading box: how far along, and roughly how long is left.
+func _show_loading() -> void:
+	if _loading.get("kind") != "tiles":
+		ui.show_loading("Preparing terrain", -1.0, "")
+		return
+	var paths: Array = _loading["paths"]
+	var title := "Loading %s" % (paths[0].get_file() if paths.size() == 1 else "%d elevation files" % paths.size())
+	var done := DemImport.progress()
+	var seconds := (Time.get_ticks_msec() - _task_began) / 1000.0
+	if done >= 1.0:
+		ui.show_loading(title, 1.0, "Preparing the map...")
+	elif done < 0.03 or seconds < 1.0:
+		ui.show_loading(title, done, "Reading every elevation sample...")
+	else:
+		var left := seconds * (1.0 - done) / done
+		ui.show_loading(title, done, "About %d seconds left" % maxi(ceili(left), 1) if left < 90.0 else "About %d minutes left" % ceili(left / 60.0))
+
+
 func _finish_terrain(result: Dictionary) -> void:
 	WorkerThreadPool.wait_for_task_completion(_task)
 	_task = -1
+	ui.hide_loading()
 	if not _queued.is_empty():
 		var next := _queued
 		_queued = {}
@@ -409,12 +433,16 @@ func _finish_terrain(result: Dictionary) -> void:
 	if result.has("error"):
 		if not _recalled.is_empty():  # last time's file was moved or deleted
 			_recalled = {}
-			_notice = "The map from last time could not be opened, so this is the sample. " + result["error"]
-			_start({"kind": "json", "path": UIPanel.SAMPLE_DEM})
+			ui.set_status("The map from last time could not be opened. " + result["error"], true)
+			if terrain.data == null:
+				ui.show_welcome(true)
 			return
 		ui.set_status(result["error"], true)
+		if terrain.data == null:
+			ui.show_welcome(true)
 		return
 	var fell_back := not _notice.is_empty()
+	ui.show_welcome(false)
 	ui.set_status(_notice, true)
 	_notice = ""
 	_map = _loading
@@ -483,7 +511,7 @@ func _plant_trees() -> void:
 ## Why something cannot be put at these coordinates, or "".
 func _spot_problem(lat: float, lon: float) -> String:
 	if terrain.data == null:
-		return "Wait for the map to load."
+		return "There is no map yet. Load elevation data in the Terrain tab first." if _task == -1 else "Wait for the map to load."
 	if terrain.data.geo.is_empty():
 		return "This map is made up, so it has no GPS coordinates. Load real elevation data first."
 	if _on_map(lat, lon):
@@ -802,6 +830,8 @@ func _on_map_view() -> bool:
 
 ## The Fly button: along the chosen link, or freely if there is none.
 func _fly() -> void:
+	if terrain.data == null:
+		return
 	_set_placing(false)
 	_took_off = null
 	if not _fly_link():
@@ -1192,6 +1222,8 @@ func _refresh_beams() -> void:
 # --- Every frame -----------------------------------------------------------
 
 func _process(delta: float) -> void:
+	if _task != -1:
+		_show_loading()
 	_poll_simulation()
 	if walker.view != FirstPersonController.View.OFF:
 		_update_live(delta)

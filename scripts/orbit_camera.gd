@@ -89,10 +89,10 @@ func meters_per_pixel() -> float:
 
 ## Ground position under a screen point, or Vector3.INF if it misses the map.
 func ground_under(screen: Vector2) -> Vector3:
-	var from := project_ray_origin(screen)
-	var query := PhysicsRayQueryParameters3D.create(from, from + project_ray_normal(screen) * far)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	return hit["position"] if hit else Vector3.INF
+	if not _has_terrain():
+		return Vector3.INF
+	var hit := terrain.data.ray_hit(project_ray_origin(screen), project_ray_normal(screen), far)
+	return hit if hit.is_finite() else Vector3.INF
 
 
 func _process(delta: float) -> void:
