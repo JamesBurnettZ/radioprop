@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="RadioProp"
-config/version="0.10.0"
+config/version="0.11.0"
 config/description="Terrain-based VHF/UHF radio propagation analysis for 2 meter, 70 cm and GMRS. Results are estimates, not guarantees."
 run/main_scene="res://scenes/main.tscn"
 run/low_processor_mode=true
