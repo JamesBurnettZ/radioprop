@@ -113,6 +113,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_change_speed(1.0 / 1.2)
 		elif event.button_index == MOUSE_BUTTON_LEFT:
 			capture_mouse(true)
+	elif event is InputEventPanGesture:  # two fingers on a Mac trackpad, like the wheel
+		_change_speed(pow(1.2, clampf(-event.delta.y, -3.0, 3.0)))
+	elif event is InputEventMagnifyGesture and event.factor > 0.0:
+		_change_speed(event.factor)
 	elif event is InputEventKey and event.pressed and event.keycode in [KEY_EQUAL, KEY_PLUS, KEY_KP_ADD]:
 		_change_speed(1.1)  # repeats while held
 	elif event is InputEventKey and event.pressed and event.keycode in [KEY_MINUS, KEY_UNDERSCORE, KEY_KP_SUBTRACT]:

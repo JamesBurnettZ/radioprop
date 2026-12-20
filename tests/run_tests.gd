@@ -49,6 +49,7 @@ func _initialize() -> void:
 	await _test_collision(_bumpy(130, 75, 12.5))  # not square, odd tile sizes
 	await _test_falling_body()
 	_test_detail_levels()
+	await _test_trackpad()
 	_check(_errors.count == 0, "no script or engine errors (%d)" % _errors.count)
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d CHECK(S) FAILED" % _failures))
 	quit(0 if _failures == 0 else 1)
@@ -757,4 +758,36 @@ func _test_falling_body() -> void:
 	_check(worst < 0.25, "25 bodies dropped 20 m rest on the surface (worst gap %.2f m)" % worst)
 	for body in bodies:
 		body.free()
+	terrain.free()
+
+
+## A Mac trackpad zooms with gestures, not wheel clicks.
+func _test_trackpad() -> void:
+	print("Trackpad zoom")
+	var terrain := Terrain.new()
+	root.add_child(terrain)
+	terrain.show_terrain(TerrainGenerator.mountainous(20000.0, 7, 400.0))
+	var camera := OrbitCamera.new()
+	camera.terrain = terrain
+	root.add_child(camera)
+	camera.make_current()
+	camera.frame_map()
+	await process_frame
+	var middle := Vector2(root.size) * 0.5
+	var gesture := func(e: InputEvent) -> float:
+		var before := camera.distance
+		e.position = middle
+		camera._unhandled_input(e)
+		return camera.distance / before
+	var pinch := InputEventMagnifyGesture.new()
+	pinch.factor = 1.25
+	_check(gesture.call(pinch) < 0.85, "pinching out moves in")
+	pinch.factor = 0.8
+	_check(gesture.call(pinch) > 1.15, "pinching in moves out")
+	var scroll := InputEventPanGesture.new()
+	scroll.delta = Vector2(0.0, -1.0)
+	_near(gesture.call(scroll), OrbitCamera.ZOOM_STEP, 0.001, "two fingers up moves in like one wheel click")
+	scroll.delta = Vector2(0.0, 1.0)
+	_near(gesture.call(scroll), 1.0 / OrbitCamera.ZOOM_STEP, 0.001, "two fingers down moves out")
+	camera.free()
 	terrain.free()
