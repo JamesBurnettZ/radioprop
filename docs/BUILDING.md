@@ -102,8 +102,8 @@ Each export needs the Godot 4.8 export templates
 Windows and Linux builds have the game data packed inside the executable; the
 native library sits next to it.
 
-A finished build can check itself. It prints the ITM validation result, loads the
-sample map, simulates one link and quits:
+A finished build can check itself. It prints the ITM validation result, makes a
+practice map, simulates one link and quits:
 
 ```sh
 build/linux/RadioProp.x86_64 --headless -- --selfcheck
@@ -176,7 +176,7 @@ The workflow stops if the tag doesn't match `config/version`.
 | `native/itm/` | NTIA's Irregular Terrain Model, unmodified |
 | `scripts/` | GDScript: user interface, cameras, 3D scene, map overlay |
 | `scenes/`, `shaders/` | Main scene and terrain shader |
-| `data/` | Augusta County sample map and the ITM validation data |
+| `data/` | Augusta County test map (used by the tests, not shipped) and the ITM validation data |
 | `tests/run_tests.gd` | Test suite |
 | `tools/dem_to_heightmap.py` | Optional converter for other elevation formats |
 | `packaging/` | Installer scripts, desktop entry, macOS entitlements |

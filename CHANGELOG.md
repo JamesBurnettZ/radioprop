@@ -15,8 +15,8 @@ All notable changes to RadioProp are listed here. The format follows
 - The 3D view draws the whole map coarsely and a patch around the view sharply,
   down to every sample when close in.
 - A progress bar with the time left shows while a map loads.
-- The app no longer opens the Augusta County sample by itself. It starts by
-  asking for elevation data; the sample is still on the Terrain tab.
+- The app starts by asking for elevation data instead of opening a sample map.
+- `--selfcheck` uses practice terrain.
 
 ### Added
 - Ground elevation beside station tags and GPS pins, and at a hill that blocks a
@@ -29,6 +29,9 @@ All notable changes to RadioProp are listed here. The format follows
 
 ### Removed
 - The *Choose the area to load* window (center and size): no longer needed.
+- The Augusta County sample map and its button. The tests still use it; the
+  app does not ship it. A saved session that had the sample open starts at the
+  welcome screen instead.
 
 ## [0.10.0] - 2026-12-17
 
