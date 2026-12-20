@@ -322,10 +322,11 @@ protected:
 	FIELD(Dictionary, geo, Dictionary())                   // {"lat", "lon"} of the center, or empty
 	FIELD(PackedByteArray, landcover, PackedByteArray())   // NLCD class per sample, or empty
 	FIELD(TypedArray<PackedVector2Array>, outlines, TypedArray<PackedVector2Array>()) // border lines, world x, z
-	FIELD(PackedFloat32Array, collision_heights, PackedFloat32Array()) // heights / cell_m, see terrain.gd
 
 	static Ref<TerrainData> create(const PackedFloat32Array &p_heights, int64_t p_nx, int64_t p_nz, double p_cell_m);
 	Vector2 size_m() const { return Vector2(nx - 1, nz - 1) * (real_t)cell_m; }
+	PackedFloat32Array grid(int64_t i0, int64_t j0, int64_t w, int64_t h, int64_t stride, double scale) const;
+	Vector3 ray_hit(const Vector3 &from, const Vector3 &direction, double length) const;
 	bool contains(double x, double z) const;
 	double get_height(double x, double z) const;
 	double profile(const Vector2 &a, const Vector2 &b, double max_step_m, std::vector<float> &out) const;
@@ -401,7 +402,10 @@ protected:
 
 public:
 	static Dictionary inspect(const PackedStringArray &paths);
-	static Dictionary build(const PackedStringArray &paths, double lat, double lon, double size_km);
+	// About 480 MB of heights: one 1/3 arc-second USGS tile fits whole.
+	static constexpr int64_t kMaxSamples = 120000000;
+	static Dictionary build(const PackedStringArray &paths, int64_t max_samples = kMaxSamples);
+	static double progress();
 	static double height_at(const String &path, double lat, double lon);
 };
 

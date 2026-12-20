@@ -48,6 +48,8 @@ func _initialize() -> void:
 	await _test_collision(TerrainGenerator.mountainous(20000.0, 7, 400.0))
 	await _test_collision(_bumpy(130, 75, 12.5))  # not square, odd tile sizes
 	await _test_falling_body()
+	_test_detail_levels()
+	await _test_trackpad()
 	_check(_errors.count == 0, "no script or engine errors (%d)" % _errors.count)
 	print("\n%s" % ("ALL TESTS PASSED" if _failures == 0 else "%d CHECK(S) FAILED" % _failures))
 	quit(0 if _failures == 0 else 1)
@@ -143,9 +145,32 @@ func _test_direct_import() -> void:
 	_near(DemImport.height_at(path, 38.5, -79.5), 600.0, 0.001, "middle of the tile (m)")
 	_near(DemImport.height_at(path, 38.25, -79.75), 300.0, 0.001, "a quarter of the way east (m)")
 	_check(is_nan(DemImport.height_at(path, 39.5, -79.5)), "outside the tile there is no height")
-	var r := DemImport.build(PackedStringArray([path]), 38.5, -79.5, 10.0)
-	_check(r.has("terrain") and absf((r["terrain"] as TerrainData).get_height(0, 0) - 600.0) < 0.01, "builds a map from it")
-	_check(DemImport.build(PackedStringArray([path]), 10.0, 10.0, 10.0).has("error"), "an area outside the file reports an error")
+	var start := Time.get_ticks_msec()
+	var r := DemImport.build(PackedStringArray([path]))
+	_check(r.has("terrain") and absf((r["terrain"] as TerrainData).get_height(0, 0) - 600.0) < 0.01,
+			"builds a map of the whole tile in %d ms %s" % [Time.get_ticks_msec() - start, r.get("error", "")])
+	_near(DemImport.progress(), 1.0, 0.0, "progress ends at 1")
+	if r.has("terrain"):
+		var t: TerrainData = r["terrain"]
+		# 1201 samples a side is 3 arc-seconds: north-south on the ellipsoid at 38.5 N.
+		_near(t.cell_m, 92.50, 0.05, "keeps every sample: spacing (m)")
+		var half := t.size_m() * 0.5
+		var ne := t.to_lat_lon(half.x, -half.y)
+		var sw := t.to_lat_lon(-half.x, half.y)
+		_check(ne.x <= 39.0 and ne.y <= -79.0 and sw.x >= 38.0 and sw.y >= -80.0, "the map lies inside the tile")
+		_check(ne.x > 38.99 and sw.x < 38.01 and ne.y > -79.02 and sw.y < -79.98, "and fills nearly all of it")
+		_check(not t.title.contains("filled in"), "no part of it is made up")
+		var east := t.to_lat_lon(half.x * 0.5, 0)
+		_near(t.get_height(half.x * 0.5, 0), (east.y + 80.0) * 1200.0, 0.05, "height a quarter of the way in matches the file (m)")
+	var small := DemImport.build(PackedStringArray([path]), 100000)
+	_check(small.has("terrain") and small["terrain"].nx * small["terrain"].nz <= 100000, "a sample limit widens the spacing to fit")
+	# A second tile with a one-degree gap between them.
+	var apart := "user://N40W080.hgt"
+	file = FileAccess.open(apart, FileAccess.WRITE)
+	file.store_buffer(raw)
+	file.close()
+	_check(DemImport.build(PackedStringArray([path, apart])).has("error"), "tiles that do not touch report an error")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(apart))
 	_check(DemImport.inspect(PackedStringArray(["res://data/augusta_va.png"])).has("error"), "a file that is not elevation data reports an error")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
@@ -650,22 +675,54 @@ func _test_collision(t: TerrainData) -> void:
 	var terrain := Terrain.new()
 	root.add_child(terrain)
 	terrain.show_terrain(t)
+	var half := t.size_m() * 0.499
+	var spots := PackedVector2Array()
+	for k in 3000:
+		spots.append(Vector2(randf_range(-half.x, half.x), randf_range(-half.y, half.y)))
+		terrain.ensure_ground(spots[k].x, spots[k].y)
 	await physics_frame
 	await physics_frame
 	var space := root.world_3d.direct_space_state
-	var half := t.size_m() * 0.499
 	var worst := 0.0
 	var misses := 0
-	for k in 3000:
-		var x := randf_range(-half.x, half.x)
-		var z := randf_range(-half.y, half.y)
-		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(x, 5000, z), Vector3(x, -100, z)))
+	var worst_ray := 0.0
+	for p in spots:
+		var hit := space.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(p.x, 5000, p.y), Vector3(p.x, -100, p.y)))
 		if hit:
-			worst = maxf(worst, absf(hit["position"].y - t.get_height(x, z)))
+			worst = maxf(worst, absf(hit["position"].y - t.get_height(p.x, p.y)))
 		else:
 			misses += 1
-	_check(misses == 0, "3000 rays all hit the ground")
+		# A slanted ray, as from the camera.
+		var from := Vector3(p.x - 3000.0, t.max_m + 2000.0, p.y + 1500.0)
+		var mine := t.ray_hit(from, Vector3(p.x, t.get_height(p.x, p.y), p.y) - from, 1e6)
+		worst_ray = maxf(worst_ray, absf(mine.y - t.get_height(mine.x, mine.z)) if mine.is_finite() else INF)
+	_check(misses == 0, "3000 rays all hit the ground patches")
 	_check(worst < 0.02, "physics and height sampler agree (worst %.1f mm)" % (worst * 1000.0))
+	_check(worst_ray < 0.02, "ray_hit lands on the ground (worst %.1f mm)" % (worst_ray * 1000.0))
+	_check(not t.ray_hit(Vector3(0, t.max_m + 100.0, 0), Vector3.UP, 1e6).is_finite(), "a ray pointing up misses")
+	terrain.free()
+
+
+## A grid too big to draw whole: the overview thins it out, and the patch where
+## the camera looks gets sharper the closer it is.
+func _test_detail_levels() -> void:
+	print("Drawing a big map")
+	var t := _bumpy(4097, 3001, 10.0)
+	var g := t.grid(4, 6, 3, 2, 5, 0.5)
+	_check(g.size() == 6 and g[0] == t.heights[6 * 4097 + 4] * 0.5 and g[5] == t.heights[11 * 4097 + 14] * 0.5, "grid() takes every stride-th sample, scaled")
+	_check(t.grid(4090, 0, 3, 1, 5, 1.0)[2] == t.heights[4096], "and repeats the edge past it")
+	var terrain := Terrain.new()
+	root.add_child(terrain)
+	terrain.show_terrain(t)
+	_check(terrain.overview_stride == 3, "the overview takes every 3rd sample (%d)" % terrain.overview_stride)
+	terrain.update_detail(Vector2(1000, 2000), 500.0)
+	_check(terrain.detail_stride == 1, "close in, the patch has every sample (%d)" % terrain.detail_stride)
+	terrain.update_detail(Vector2(1000, 2000), 6000.0)
+	_check(terrain.detail_stride == 2, "farther out, every 2nd (%d)" % terrain.detail_stride)
+	terrain.update_detail(Vector2(1000, 2000), 20000.0)
+	_check(terrain.detail_stride == 0, "from far away the overview is enough")
+	terrain.update_detail(Vector2(-19000, 14000), 300.0)
+	_check(terrain.detail_stride == 1 and terrain.drawn_spacing_m() == 10.0, "a patch at the map corner works")
 	terrain.free()
 
 
@@ -687,6 +744,7 @@ func _test_falling_body() -> void:
 		root.add_child(body)
 		var x := randf_range(-9000, 9000)
 		var z := randf_range(-9000, 9000)
+		terrain.ensure_ground(x, z)
 		body.position = Vector3(x, terrain.data.get_height(x, z) + 20.0, z)
 		bodies.append(body)
 	for step in 240:
@@ -700,4 +758,36 @@ func _test_falling_body() -> void:
 	_check(worst < 0.25, "25 bodies dropped 20 m rest on the surface (worst gap %.2f m)" % worst)
 	for body in bodies:
 		body.free()
+	terrain.free()
+
+
+## A Mac trackpad zooms with gestures, not wheel clicks.
+func _test_trackpad() -> void:
+	print("Trackpad zoom")
+	var terrain := Terrain.new()
+	root.add_child(terrain)
+	terrain.show_terrain(TerrainGenerator.mountainous(20000.0, 7, 400.0))
+	var camera := OrbitCamera.new()
+	camera.terrain = terrain
+	root.add_child(camera)
+	camera.make_current()
+	camera.frame_map()
+	await process_frame
+	var middle := Vector2(root.size) * 0.5
+	var gesture := func(e: InputEvent) -> float:
+		var before := camera.distance
+		e.position = middle
+		camera._unhandled_input(e)
+		return camera.distance / before
+	var pinch := InputEventMagnifyGesture.new()
+	pinch.factor = 1.25
+	_check(gesture.call(pinch) < 0.85, "pinching out moves in")
+	pinch.factor = 0.8
+	_check(gesture.call(pinch) > 1.15, "pinching in moves out")
+	var scroll := InputEventPanGesture.new()
+	scroll.delta = Vector2(0.0, -1.0)
+	_near(gesture.call(scroll), OrbitCamera.ZOOM_STEP, 0.001, "two fingers up moves in like one wheel click")
+	scroll.delta = Vector2(0.0, 1.0)
+	_near(gesture.call(scroll), 1.0 / OrbitCamera.ZOOM_STEP, 0.001, "two fingers down moves out")
+	camera.free()
 	terrain.free()

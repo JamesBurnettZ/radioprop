@@ -87,6 +87,7 @@ func _ready() -> void:
 ## Drops the person from 20 m above the ground (or platform) at this spot.
 func drop_at(x: float, z: float) -> void:
 	var spot := _inside_map(Vector3(x, 0, z))
+	terrain.ensure_ground(spot.x, spot.z)
 	_build_platform(spot)
 	position = Vector3(spot.x, terrain.data.get_height(spot.x, spot.z) + config.platform_m + DROP_HEIGHT_M, spot.z)
 	velocity = Vector3.ZERO
@@ -190,6 +191,7 @@ func snapshot() -> StationConfig:
 func _physics_process(delta: float) -> void:
 	if terrain == null or terrain.data == null or held or (settled and not controlled):
 		return
+	terrain.ensure_ground(position.x, position.z)
 	if not is_on_floor():
 		velocity.y -= GRAVITY * delta
 	if controlled:

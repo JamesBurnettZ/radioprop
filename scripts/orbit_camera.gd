@@ -2,6 +2,7 @@ class_name OrbitCamera
 extends Camera3D
 ## Map-style camera that circles a point on the ground (the pivot).
 ##   Right-drag: orbit     Middle-drag: pan      Wheel: zoom toward the cursor
+##   Trackpad (macOS): pinch or two-finger scroll up and down to zoom
 ##   T: top-down on/off    Home: show the whole map
 
 const MIN_DISTANCE := 6.0
@@ -89,10 +90,10 @@ func meters_per_pixel() -> float:
 
 ## Ground position under a screen point, or Vector3.INF if it misses the map.
 func ground_under(screen: Vector2) -> Vector3:
-	var from := project_ray_origin(screen)
-	var query := PhysicsRayQueryParameters3D.create(from, from + project_ray_normal(screen) * far)
-	var hit := get_world_3d().direct_space_state.intersect_ray(query)
-	return hit["position"] if hit else Vector3.INF
+	if not _has_terrain():
+		return Vector3.INF
+	var hit := terrain.data.ray_hit(project_ray_origin(screen), project_ray_normal(screen), far)
+	return hit if hit.is_finite() else Vector3.INF
 
 
 func _process(delta: float) -> void:
@@ -115,6 +116,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_zoom(ZOOM_STEP, event.position)
 			MOUSE_BUTTON_WHEEL_DOWN:
 				_zoom(1.0 / ZOOM_STEP, event.position)
+	# A Mac trackpad (or Magic Mouse) sends gestures, not wheel clicks.
+	elif event is InputEventMagnifyGesture and event.factor > 0.0:
+		_zoom(1.0 / event.factor, event.position)  # pinching out (factor > 1) moves in
+	elif event is InputEventPanGesture and absf(event.delta.y) > absf(event.delta.x):
+		# Scrolling up gives a negative delta, as a wheel turned up: move in.
+		# One unit of delta is about one wheel click.
+		_zoom(pow(ZOOM_STEP, clampf(-event.delta.y, -3.0, 3.0)), event.position)
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_T:
 			set_top_down(not top_down)

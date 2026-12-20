@@ -2,8 +2,14 @@ shader_type spatial;
 // VERTEX and NORMAL are in world space (meters), not relative to the tile.
 render_mode world_vertex_coords, cull_back, specular_disabled;
 
+// One layer of the land: the whole map coarsely, or a sharp patch where the
+// camera is. Sample (0, 0) of height_map is at world x, z = origin, and samples
+// are cell_m apart.
 uniform sampler2D height_map : filter_nearest, repeat_disable;
 uniform float cell_m = 10.0;
+uniform vec2 origin = vec2(0.0);
+// Left out: the area the sharp patch draws instead (x0, z0, x1, z1).
+uniform vec4 hole = vec4(1.0, 1.0, 0.0, 0.0);
 uniform float elevation_min = 0.0;
 uniform float elevation_max = 1.0;
 uniform float contour_interval = 20.0;
@@ -37,9 +43,8 @@ void vertex() {
 	// Which grid sample is this corner? Corners past the edge of the map are
 	// pulled back onto it, which folds away the unused part of edge tiles.
 	ivec2 last = textureSize(height_map, 0) - 1;
-	vec2 middle = vec2(last) * 0.5;
-	ivec2 p = clamp(ivec2(round(VERTEX.xz / cell_m + middle)), ivec2(0), last);
-	VERTEX.xz = (vec2(p) - middle) * cell_m;
+	ivec2 p = clamp(ivec2(round((VERTEX.xz - origin) / cell_m)), ivec2(0), last);
+	VERTEX.xz = origin + vec2(p) * cell_m;
 	VERTEX.y = height_at(p);
 	// Slope from the neighboring samples on each side.
 	ivec2 a = max(p - ivec2(1), ivec2(0));
@@ -60,6 +65,9 @@ float line(float value, float spacing, float width) {
 }
 
 void fragment() {
+	if (ground.x > hole.x && ground.x < hole.z && ground.z > hole.y && ground.z < hole.w) {
+		discard;
+	}
 	// Map-style colors: green lowland, tan slopes, pale summits.
 	float range = elevation_max - elevation_min;
 	float t = range > 1.0 ? (ground.y - elevation_min) / range : 0.12;

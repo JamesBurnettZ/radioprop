@@ -21,6 +21,7 @@ var pins: Array[Dictionary] = []     ## GPS pins on this map: "name" and "at" (x
 var bubbles: Array[Dictionary] = []  ## "loop" (ground points) and "color" of each RF bubble.
 var show_horizon := false
 var show_borders := true
+var show_elevation := true      ## Ground elevation beside tags and pins, and at obstructions.
 var horizon_receiver_m := 1.4   ## Antenna height assumed at the far end.
 var chosen_link := -1
 var focused := false            ## Show only the chosen link, its people and their bubbles.
@@ -39,7 +40,7 @@ func _process(_delta: float) -> void:
 	if view == null:
 		return
 	var now := [view.global_transform, view.get_camera_projection(), size, selected, viewer, walking, bottom_inset,
-			stale, show_links, show_horizon, show_borders, horizon_receiver_m, chosen_link, focused]
+			stale, show_links, show_horizon, show_borders, show_elevation, horizon_receiver_m, chosen_link, focused]
 	for p in people:
 		now.append(p.position)
 	if now != _drawn:
@@ -186,7 +187,8 @@ func _trim(a: Vector2, b: Vector2, view: Rect2) -> PackedVector2Array:
 
 
 ## Solid when clear, dashed when the Fresnel zone is clipped, and broken with a
-## red cross at the obstruction when blocked.
+## red cross in a warning triangle at the obstruction when blocked, with the
+## elevation of the ground there.
 func _draw_link(link: Dictionary, highlighted: bool) -> void:
 	var a := link_end(link, "a")
 	var b := link_end(link, "b")
@@ -207,8 +209,17 @@ func _draw_link(link: Dictionary, highlighted: bool) -> void:
 	var mark := _to_screen(cut)
 	if mark.is_finite():
 		var red := Color(BLOCKED_COLOR, color.a)
-		draw_line(mark + Vector2(-6, -6), mark + Vector2(6, 6), red, 3.0, true)
-		draw_line(mark + Vector2(-6, 6), mark + Vector2(6, -6), red, 3.0, true)
+		# A warning sign: white triangle, red rim, red cross, easy to spot on any ground.
+		var corners := PackedVector2Array([mark + Vector2(0, -24), mark + Vector2(22, 14), mark + Vector2(-22, 14), mark + Vector2(0, -24)])
+		draw_colored_polygon(corners.slice(0, 3), Color(1, 1, 1, 0.92 * color.a))
+		draw_polyline(corners, Color(0, 0, 0, 0.8 * color.a), 7.0, true)
+		draw_polyline(corners, red, 4.0, true)
+		var x := mark + Vector2(0, 3)
+		draw_line(x + Vector2(-6, -6), x + Vector2(6, 6), red, 3.5, true)
+		draw_line(x + Vector2(-6, 6), x + Vector2(6, -6), red, 3.5, true)
+		if show_elevation:
+			var ground: float = (link["heights"] as PackedFloat32Array)[los["worst_index"]]
+			_text(mark + Vector2(-100, 34), Units.feet(ground), HORIZONTAL_ALIGNMENT_CENTER, 200.0)
 
 
 func _draw_pin(pin: Dictionary) -> void:
@@ -222,7 +233,10 @@ func _draw_pin(pin: Dictionary) -> void:
 		draw_circle(c, r, style[1], true, -1.0, true)
 		draw_colored_polygon([c + Vector2(-r * 0.85, 4), c + Vector2(r * 0.85, 4), tip + Vector2(0, style[0])], style[1])
 	draw_circle(c, 3.5, Color.WHITE, true, -1.0, true)
-	_text(c + Vector2(14, 5), pin["name"], HORIZONTAL_ALIGNMENT_LEFT, 300.0)
+	var label: String = pin["name"]
+	if show_elevation:
+		label += "  " + Units.feet(orbit.terrain.data.get_height(p.x, p.y))
+	_text(c + Vector2(14, 5), label, HORIZONTAL_ALIGNMENT_LEFT, 300.0)
 
 
 func _draw_tag(p: Person) -> void:
@@ -237,6 +251,8 @@ func _draw_tag(p: Person) -> void:
 	draw_colored_polygon([c + Vector2(-4, 11), c + Vector2(4, 11), at], p.config.color)
 	var ink := Color.BLACK if p.config.color.get_luminance() > 0.35 else Color.WHITE
 	draw_string(get_theme_default_font(), c + Vector2(-15, 5.5), p.config.label, HORIZONTAL_ALIGNMENT_CENTER, 30.0, 15, ink)
+	if show_elevation:
+		_text(c + Vector2(17, 5.5), Units.feet(orbit.terrain.data.get_height(p.position.x, p.position.z)), HORIZONTAL_ALIGNMENT_LEFT, 120.0)
 
 
 func _draw_borders() -> void:
@@ -306,7 +322,7 @@ func _draw_north_arrow() -> void:
 	_text(c + north * 36.0 + Vector2(-20, 6), "N", HORIZONTAL_ALIGNMENT_CENTER, 40.0)
 
 
-func _text(at: Vector2, text: String, align: HorizontalAlignment, width: float) -> void:
+func _text(at: Vector2, text: String, align: HorizontalAlignment, width: float, color := Color.WHITE) -> void:
 	var font := get_theme_default_font()
 	draw_string_outline(font, at, text, align, width, 15, 5, Color(0, 0, 0, 0.8))
-	draw_string(font, at, text, align, width, 15, Color.WHITE)
+	draw_string(font, at, text, align, width, 15, color)

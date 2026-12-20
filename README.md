@@ -79,9 +79,13 @@ RadioProp stands on the work of others:
 - Antenna height, coax type and length, connectors, body and vehicle loss.
 
 **Terrain and environment**
-- Built-in sample map: Augusta County, Virginia, with real elevation and land cover.
 - Load your own **USGS GeoTIFF** or **SRTM `.hgt`** tiles, several at once across
-  tile edges; or generate practice terrain from a seed.
+  tile edges. The whole tile loads with every elevation sample (every 34 ft for
+  a 1/3 arc-second tile), and calculations use all of them.
+- The 3D view draws the whole map at once and gets sharper as you zoom in, down
+  to every sample.
+- Built-in sample map: Augusta County, Virginia, with real elevation and land
+  cover; or generate practice terrain from a seed.
 - Woodland from NLCD land cover; open, suburban or urban surroundings (plus inside a
   vehicle or building) and radio noise; ground permittivity and conductivity,
   refractivity and climate for ITM.
@@ -145,7 +149,9 @@ applications menu and can be started with `radioprop`.
 
 ## Quick start
 
-1. Start RadioProp. The Augusta County sample map opens.
+1. Start RadioProp and load elevation data for your area (see
+   [Using your own terrain](#using-your-own-terrain)), or the Augusta County sample
+   on the **Terrain** tab.
 2. Press **P** and click the map to place stations; press **Esc** to stop.
 3. In the **Station** tab, pick the band and set up each radio: power, antenna,
    height and cable.
@@ -159,6 +165,7 @@ applications menu and can be started with `radioprop`.
 | Control | Action |
 |---|---|
 | Right-drag / middle-drag / wheel | Orbit / pan / zoom to the cursor |
+| Pinch, or two-finger scroll up and down (Mac trackpad) | Zoom to the cursor |
 | T, Home | Top-down view, whole map |
 | P | Place stations (Esc stops) |
 | Click, drag, Delete | Select, move, remove a station |
@@ -171,8 +178,11 @@ applications menu and can be started with `radioprop`.
 ## Using your own terrain
 
 1. On the **Terrain** tab, press **Get elevation data** to open the USGS download page.
-2. Download the **1 or 1/3 arc-second DEM** as **GeoTIFF** for your area.
+2. Download the **1 or 1/3 arc-second DEM** as **GeoTIFF** for your area. The search
+   often lists the same tile several times, from different years (such as
+   `USGS_13_n37w083_20240923.tif`): one is enough, and the newest is best.
 3. Press **Open elevation file** and select one or more tiles. SRTM `.hgt` files work too.
+   The whole tile loads, which takes a few seconds; a progress bar shows how far along it is.
 
 GeoTIFFs carry their own coordinates, so stations and GPS pins land in the right
 place. Stations outside a newly loaded map are set aside and come back when a map
