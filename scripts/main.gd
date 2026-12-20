@@ -141,7 +141,7 @@ func _ready() -> void:
 	if "--selfcheck" in OS.get_cmdline_user_args():
 		_remembering = false
 		_self_check()
-		_start({"kind": "json", "path": UIPanel.SAMPLE_DEM})
+		_start({"kind": "made", "source": UIPanel.Source.MOUNTAINOUS, "size_m": 12.0 * Units.METERS_PER_MILE, "seed": 7, "relief_m": 400.0})
 		return
 	_recall()
 
@@ -330,8 +330,8 @@ static func _is_map(m: Variant) -> bool:
 	if not m is Dictionary:
 		return false
 	match m.get("kind"):
-		"json":
-			return m.get("path") is String
+		"json":  # not the sample older versions opened by themselves, which is gone
+			return m.get("path") is String and not m["path"].begins_with("res://")
 		"tiles":  # older versions also saved a center and size; the whole tile loads now
 			return m.get("paths") is Array and not m["paths"].is_empty() and m["paths"].all(func(p: Variant) -> bool: return p is String)
 		"made":
@@ -341,7 +341,7 @@ static func _is_map(m: Variant) -> bool:
 
 
 ## Run the finished program with  -- --selfcheck  to confirm that its data files
-## and the ITM library came along. Prints the outcome, saves a picture (not with
+## and the ITM library came along. It uses practice terrain, the same every time. Prints the outcome, saves a picture (not with
 ## --headless), quits.
 func _self_check() -> void:
 	var worst := 0.0

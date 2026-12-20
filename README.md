@@ -84,8 +84,7 @@ RadioProp stands on the work of others:
   a 1/3 arc-second tile), and calculations use all of them.
 - The 3D view draws the whole map at once and gets sharper as you zoom in, down
   to every sample.
-- Built-in sample map: Augusta County, Virginia, with real elevation and land
-  cover; or generate practice terrain from a seed.
+- Or generate practice terrain from a seed.
 - Woodland from NLCD land cover; open, suburban or urban surroundings (plus inside a
   vehicle or building) and radio noise; ground permittivity and conductivity,
   refractivity and climate for ITM.
@@ -150,8 +149,7 @@ applications menu and can be started with `radioprop`.
 ## Quick start
 
 1. Start RadioProp and load elevation data for your area (see
-   [Using your own terrain](#using-your-own-terrain)), or the Augusta County sample
-   on the **Terrain** tab.
+   [Using your own terrain](#using-your-own-terrain)).
 2. Press **P** and click the map to place stations; press **Esc** to stop.
 3. In the **Station** tab, pick the band and set up each radio: power, antenna,
    height and cable.
@@ -248,7 +246,7 @@ Version tags (`v1.2.3`) produce a draft release.
 .github/            CI workflow, issue templates
 assets/icons/       App icon for each platform (source: icon.svg)
 bin/                GDExtension manifest; built native libraries go here
-data/               Sample map (Augusta County, VA) and ITM validation data
+data/               Test map (Augusta County, VA) and ITM validation data
 docs/               Build guide and screenshots
 native/             C++ source (src/) and NTIA's ITM (itm/), build script
 packaging/          Windows zip, Linux .deb/.rpm and macOS .dmg scripts

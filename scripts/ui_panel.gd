@@ -33,7 +33,6 @@ enum CoverageMode { OFF, SIGNAL, SIGHT }
 
 const RESULTS_HEIGHT := 270.0
 
-const SAMPLE_DEM := "res://data/augusta_va.json"
 const HOW_TO_DOWNLOAD := "On the USGS site: zoom to your area, tick Elevation Products (3DEP), then 1/3 arc-second DEM (or 1 arc-second), press Search Products, and download one GeoTIFF. Several results for the same tile are just different years: take the newest. Open the file here and the whole tile loads, every sample of it. If your area crosses a tile edge, download the neighbors too and select them together."
 const DOWNLOAD_URL := "https://apps.nationalmap.gov/downloader/"
 const SIZES_MI: Array[int] = [3, 6, 12, 25]
@@ -348,7 +347,6 @@ func _build_terrain() -> Control:
 	_procedural_box.add_child(_mountain_box)
 	box.add_child(_procedural_box)
 
-	_real_box.add_child(UiKit.button("Load sample: Augusta County, Virginia", func() -> void: dem_chosen.emit(SAMPLE_DEM)))
 	_real_box.add_child(UiKit.button("Get elevation data (opens browser)", func() -> void: OS.shell_open(DOWNLOAD_URL), DOWNLOAD_URL))
 	_real_box.add_child(UiKit.button("Open elevation file...", open_files,
 			"GeoTIFF (.tif) from USGS, SRTM (.hgt), or a .json made by tools/dem_to_heightmap.py"))
@@ -698,7 +696,7 @@ func _build_dialogs() -> void:
 	_reset_dialog.title = "Reset the app?"
 	_reset_dialog.ok_button_text = "Reset"
 	_reset_dialog.dialog_autowrap = true
-	_reset_dialog.dialog_text = "This removes all GPS pins, stations and repeaters, puts every setting and the view back to the start, and loads the Augusta County sample. It cannot be undone. Your own files are not touched."
+	_reset_dialog.dialog_text = "This removes all GPS pins, stations and repeaters, puts every setting and the view back to the start, and closes the map. It cannot be undone. Your own files are not touched."
 	_reset_dialog.confirmed.connect(func() -> void: reset_confirmed.emit())
 	add_child(_reset_dialog)
 	_build_gps_dialog()
